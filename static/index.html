@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traducteur de mangas</title>
+<link rel="icon" href="data:,">
+<style>
+@font-face { font-family: Titre; src: url(/fonts/onomatopee.ttf); font-display: swap; }
+:root { --ink: #131313; --paper: #fff; --marker: #ffd400; --night: #181818; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--night); font: 16px/1.45 system-ui, sans-serif; }
+body:has(main[hidden]) { background: var(--paper); }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid #0a6cff; outline-offset: 2px; }
+
+/* Réglages : une bande de cases, comme une planche */
+#setup { background: var(--paper); padding: 0 20px; border-bottom: 4px solid var(--ink); }
+#setup > * { max-width: 1160px; margin-inline: auto; }
+summary { display: flex; align-items: baseline; gap: 14px; padding: 14px 0; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+h1 { margin: 0; font: 40px/1 Titre, Impact, sans-serif; letter-spacing: .5px; }
+summary span { font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+#setup[open] summary span { display: none; }
+form { padding-bottom: 20px; display: grid; grid-template-columns: 1fr 1.7fr 1fr; gap: 12px; }
+fieldset { margin: 0; padding: 14px 16px 16px; border: 3px solid var(--ink); min-width: 0; }
+legend { padding: 0 6px; font-weight: 700; }
+label { display: block; font-weight: 600; font-size: 14px; }
+small { display: block; margin-top: 6px; color: #4d4d4d; }
+input[type=url], input[type=password], select { width: 100%; margin-top: 4px; padding: 10px; font: inherit; color: inherit;
+  background: #fff; border: 2px solid var(--ink); border-radius: 0; }
+.files { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+input[type=file] { width: 100%; margin-top: 4px; font-size: 13px; }
+button, .button { padding: 10px 16px; font: 700 16px/1.2 system-ui, sans-serif; color: var(--ink); background: var(--paper);
+  border: 2px solid var(--ink); cursor: pointer; text-decoration: none; }
+#go { width: 100%; margin-top: 14px; padding: 14px; font-size: 18px; background: var(--marker); border-width: 3px; }
+button:hover, .button:hover { background: var(--marker); }
+button:disabled { opacity: .5; cursor: default; }
+#problem { margin: 0 auto 20px; padding: 10px 14px; border-left: 6px solid #b3001b; background: #fdecee; }
+
+/* Liseuse */
+#bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  padding: 8px 20px; background: var(--paper); border-bottom: 3px solid var(--ink); }
+#bar p { margin: 0; font-variant-numeric: tabular-nums; }
+progress { width: 180px; height: 14px; accent-color: var(--ink); }
+.modes { display: flex; padding: 0; border: 2px solid var(--ink); }
+.modes label { padding: 7px 14px; cursor: pointer; }
+.modes input { position: absolute; opacity: 0; }
+.modes label:has(:checked) { background: var(--ink); color: #fff; }
+.modes label:has(:focus-visible) { outline: 3px solid #0a6cff; outline-offset: 2px; }
+.push { margin-left: auto; }
+figure { margin: 0; position: relative; }
+figure img { display: block; width: 100%; height: auto; background: #2b2b2b; }
+figcaption { position: absolute; inset: 0 0 auto; padding: 10px 14px; background: #fdecee; border-left: 6px solid #b3001b; }
+figure:not(.ready) { display: grid; place-items: center; background: #2b2b2b; color: #ddd; }
+.webtoon { max-width: 800px; margin: auto; }
+.manga figure:not(.current) { display: none; }
+.manga figure { width: fit-content; margin: auto; cursor: pointer; }
+.manga figure img { width: auto; max-width: 100vw; max-height: calc(100vh - var(--bar, 60px)); }
+.manga figure:not(.ready) { height: calc(100vh - var(--bar, 60px)); max-width: 100vw; }
+@media (max-width: 860px) { form { grid-template-columns: 1fr; } .files { grid-template-columns: 1fr; } .push { margin-left: 0; } }
+</style>
+</head>
+<body>
+
+<details id="setup" open>
+  <summary><h1>Traducteur de mangas</h1><span>Nouveau chapitre</span></summary>
+  <form>
+    <fieldset>
+      <legend>Clé API Anthropic</legend>
+      <label>Clé <input type="password" name="key" placeholder="sk-ant-…" autocomplete="current-password"></label>
+      <small>Gardée en mémoire le temps du chapitre, jamais enregistrée. Laisse vide si le serveur a déjà la sienne.</small>
+    </fieldset>
+    <fieldset>
+      <legend>Chapitre</legend>
+      <label>Adresse du chapitre <input type="url" name="url" placeholder="https://…"></label>
+      <div class="files">
+        <label>Ou des images <input type="file" id="images" multiple accept="image/*"></label>
+        <label>Ou un dossier <input type="file" id="folder" webkitdirectory></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Lecture</legend>
+      <label>Format
+        <select name="layout">
+          <option value="auto">Détection automatique</option>
+          <option value="manga">Manga, de droite à gauche</option>
+          <option value="webtoon">Webtoon, de haut en bas</option>
+        </select>
+      </label>
+      <button id="go">Traduire</button>
+    </fieldset>
+  </form>
+  <p id="problem" role="alert" hidden></p>
+</details>
+
+<main hidden>
+  <div id="bar">
+    <progress aria-label="Avancement"></progress>
+    <p id="step" role="status"></p>
+    <fieldset class="modes push" aria-label="Mode de lecture">
+      <label><input type="radio" name="mode" value="webtoon">Webtoon</label>
+      <label><input type="radio" name="mode" value="manga">Manga</label>
+    </fieldset>
+    <div id="turn" hidden>
+      <button type="button" data-side="left" aria-label="Page de gauche">←</button>
+      <span id="count"></span>
+      <button type="button" data-side="right" aria-label="Page de droite">→</button>
+    </div>
+    <div id="save" hidden><a class="button" data-kind="zip" download>ZIP</a> <a class="button" data-kind="pdf" download>PDF</a></div>
+  </div>
+  <div id="reader"></div>
+</main>
+
+<script>
+const $ = selector => document.querySelector(selector);
+const reader = $("#reader"), bar = $("#bar"), form = $("form");
+let id = "", job = null, current = 0;
+
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  const data = new FormData(form);
+  for (const file of [...$("#images").files, ...$("#folder").files])
+    data.append("files", file, file.webkitRelativePath || file.name);
+  $("#go").disabled = true;
+  try {
+    const answer = await fetch("/jobs", { method: "POST", body: data });
+    const body = await answer.json();
+    if (!answer.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Demande refusée par le serveur.");
+    form.url.value = $("#images").value = $("#folder").value = "";
+    location.hash = body.id;
+  } catch (error) {
+    problem(error.message);
+  }
+  $("#go").disabled = false;
+});
+
+function problem(text) {
+  $("#problem").textContent = text;
+  $("#problem").hidden = !text;
+  if (text) $("#setup").open = true;
+}
+
+function open() {
+  id = location.hash.slice(1);
+  job = null;
+  current = 0;
+  reader.replaceChildren();
+  problem("");
+  if (id) { $("#setup").open = false; follow(id); }
+  $("main").hidden = !id;
+}
+
+async function follow(watched) {
+  let next = 1000;
+  try {
+    const answer = await fetch(`/jobs/${watched}`);
+    if (watched !== id) return;  // un autre chapitre a été ouvert entre-temps
+    if (!answer.ok) { $("main").hidden = true; return problem((await answer.json()).detail); }
+    show(await answer.json());
+    if (job.state === "fini" || job.state === "erreur") return;
+  } catch {
+    $("#step").textContent = "Connexion au serveur perdue, nouvel essai…";
+    next = 3000;
+  }
+  setTimeout(follow, next, watched);
+}
+
+function show(news) {
+  const first = !job?.pages.length && news.pages.length;
+  job = news;
+  const over = job.state === "fini";
+  $("#step").textContent = over ? `Terminé : ${job.total} planche${job.total > 1 ? "s" : ""}`
+    : job.total ? `${job.step} : ${job.done} / ${job.total}` : `${job.step}…`;
+  const progress = $("progress");
+  progress.hidden = over || job.state === "erreur";
+  if (job.total) { progress.max = job.total; progress.value = job.done; } else progress.removeAttribute("value");
+  if (job.state === "erreur") { $("#step").textContent = "Chapitre interrompu"; problem(job.error); }
+  $("#save").hidden = !over;
+  for (const link of document.querySelectorAll("#save a")) link.href = `/jobs/${id}/chapitre.${link.dataset.kind}`;
+  if (first) {
+    reader.replaceChildren(...job.pages.map((page, n) => {
+      const figure = document.createElement("figure");
+      figure.style.aspectRatio = `${page.w} / ${page.h}`;
+      figure.textContent = `Planche ${n + 1} en cours…`;
+      return figure;
+    }));
+    mode(job.webtoon ? "webtoon" : "manga");
+  }
+  job.pages.forEach((page, n) => {
+    const figure = reader.children[n];
+    if (!page.ready || figure.classList.contains("ready")) return;
+    const img = new Image(page.w, page.h);
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.alt = `Planche ${n + 1}`;
+    img.src = `/jobs/${id}/${n}.jpg`;
+    figure.replaceChildren(img);
+    figure.style.aspectRatio = "";
+    figure.classList.add("ready");
+    if (page.error) {
+      const note = document.createElement("figcaption");
+      note.textContent = `Laissée en version originale. ${page.error}`;
+      figure.append(note);
+    }
+  });
+}
+
+function mode(name) {
+  if (reader.className === "webtoon")  // on garde la planche sous les yeux
+    current = Math.max(0, [...reader.children].findIndex(f => f.getBoundingClientRect().bottom > bar.offsetHeight + 40));
+  reader.className = name;
+  $(`[value=${name}][name=mode]`).checked = true;
+  $("#turn").hidden = name !== "manga";
+  document.body.style.setProperty("--bar", `${bar.offsetHeight + 3}px`);
+  turn(0);
+  if (name === "webtoon" && current)
+    scrollTo(0, reader.children[current].getBoundingClientRect().top + scrollY - bar.offsetHeight);
+}
+
+function turn(step) {
+  current = Math.min(Math.max(current + step, 0), reader.children.length - 1);
+  [...reader.children].forEach((figure, n) => figure.classList.toggle("current", n === current));
+  const near = reader.children[current + 1]?.firstElementChild;
+  if (near) near.loading = "eager";  // page suivante prête avant qu'on la demande
+  $("#count").textContent = `${current + 1} / ${reader.children.length}`;
+  if (step) scrollTo(0, bar.offsetTop);
+}
+
+// en manga la page suivante est à gauche ; ailleurs, à droite
+const go = side => turn((side === "left") === job.rtl ? 1 : -1);
+bar.addEventListener("change", event => mode(event.target.value));
+$("#turn").addEventListener("click", event => event.target.dataset.side && go(event.target.dataset.side));
+reader.addEventListener("click", event => {
+  if (reader.className === "manga") go(event.clientX < innerWidth / 2 ? "left" : "right");
+});
+addEventListener("keydown", event => {
+  if (reader.className !== "manga" || event.target.matches("input, select")) return;
+  if (event.key === "ArrowLeft") go("left");
+  if (event.key === "ArrowRight") go("right");
+});
+addEventListener("hashchange", open);
+open();
+</script>
+</body>
+</html>

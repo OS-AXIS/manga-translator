@@ -1,0 +1,4 @@
+.venv/
+__pycache__/
+# clé privée du serveur et chapitres traduits : jamais dans le dépôt
+data/
