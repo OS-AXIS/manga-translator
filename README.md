@@ -23,6 +23,30 @@ python app.py
 
 Une fois les modèles chargés (une à deux minutes), le terminal affiche une adresse `https://…/?token=…`. Ouvre-la telle quelle. Le navigateur prévient que le certificat n'est pas reconnu : c'est normal, le serveur fabrique le sien (« Paramètres avancés », puis « Continuer »). Si l'adresse contient `IP_DU_SERVEUR`, remplace-le par l'IP de l'instance, et 8000 par le port externe que Vast.ai a attribué au port 8000.
 
+## Compte Claude
+
+### Avec ton abonnement (Pro, Max…), sans crédit à acheter
+
+Connecte Claude Code une fois sur le serveur, avant de lancer l'application ou dans un second terminal, puis laisse le champ « Clé API » vide :
+
+```bash
+claude auth login
+```
+
+Les traductions comptent dans les limites de ton abonnement. Si la limite de 5 heures tombe en plein chapitre, l'application attend et reprend seule ; la machine louée continue d'être facturée pendant ce temps. La limite de la semaine, elle, interrompt le chapitre.
+
+C'est réservé à ton usage personnel : ne laisse personne d'autre traduire avec ton abonnement. Avant de supprimer l'instance, déconnecte-la :
+
+```bash
+claude auth logout
+```
+
+### Avec une clé API
+
+Colle-la dans l'interface. L'usage est facturé sur platform.claude.com.
+
+## Au quotidien
+
 Lance `python app.py` dans `tmux` pour qu'il survive à la fermeture du terminal. Pour mettre à jour : `git pull`, puis `bash install.sh`.
 
 Si le téléchargement des modèles est ralenti par Hugging Face, crée un jeton gratuit sur leur site et relance l'installation avec `HF_TOKEN=… bash install.sh`.
@@ -34,7 +58,7 @@ Si le téléchargement des modèles est ralenti par Hugging Face, crée un jeton
 | Bulles, textes, onomatopées, cases | `mayocream/koharu-layout-highres` (RF-DETR Seg, 1920 px) | Apache-2.0 |
 | OCR japonais, coréen, chinois, anglais | `PaddlePaddle/PaddleOCR-VL-1.8` | Apache-2.0 |
 | Effacement sur dessin | `black-forest-labs/FLUX.2-klein-4B` | Apache-2.0 |
-| Traduction | `claude-sonnet-4-6`, constante `MODEL` de `translate.py` | API Anthropic |
+| Traduction | `claude-sonnet-4-6`, constante `MODEL` de `translate.py` | API Anthropic ou Claude Code |
 
 Les bulles et fonds unis sont repeints de leur couleur exacte, sans modèle. `models/consigne.safetensors` contient la consigne d'effacement déjà encodée : l'encodeur de texte de FLUX (8 Go) n'a pas à être téléchargé.
 

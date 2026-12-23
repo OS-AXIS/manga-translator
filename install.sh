@@ -26,6 +26,10 @@ command -v uv > /dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 uv pip install --python .venv --torch-backend=auto -r requirements.txt  # auto : version CUDA adaptée au pilote
 command -v python > /dev/null || $sudo ln -s "$(command -v python3)" /usr/local/bin/python
 
+echo "== Claude Code (traduire avec un abonnement Claude, sans clé API)"
+command -v claude > /dev/null || curl -fsSL https://claude.ai/install.sh | bash
+[ -e /usr/local/bin/claude ] || $sudo ln -s "$(command -v claude)" /usr/local/bin/claude  # visible de tous les terminaux
+
 echo "== Navigateur"
 .venv/bin/playwright install --with-deps chromium
 
@@ -37,4 +41,5 @@ echo "== Modèles (environ 10 Go)"
 
 .venv/bin/python -c "import torch; assert torch.cuda.is_available(), 'PyTorch ne voit pas le GPU'; print('GPU :', torch.cuda.get_device_name())"
 echo
-echo "Installation terminée. Pour lancer l'application :  python app.py"
+echo "Installation terminée. Pour traduire avec ton abonnement Claude :  claude auth login"
+echo "Pour lancer l'application :  python app.py"

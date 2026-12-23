@@ -67,9 +67,9 @@ figure:not(.ready) { display: grid; place-items: center; background: #2b2b2b; co
   <summary><h1>Traducteur de mangas</h1><span>Nouveau chapitre</span></summary>
   <form>
     <fieldset>
-      <legend>Clé API Anthropic</legend>
-      <label>Clé <input type="password" name="key" placeholder="sk-ant-…" autocomplete="current-password"></label>
-      <small>Gardée en mémoire le temps du chapitre, jamais enregistrée. Laisse vide si le serveur a déjà la sienne.</small>
+      <legend>Compte Claude</legend>
+      <label>Clé API <input type="password" name="key" placeholder="sk-ant-…" autocomplete="current-password"></label>
+      <small>Laisse vide pour utiliser l'abonnement connecté sur le serveur. Une clé collée ici n'est jamais enregistrée.</small>
     </fieldset>
     <fieldset>
       <legend>Chapitre</legend>
@@ -171,6 +171,7 @@ function show(news) {
   job = news;
   const over = job.state === "fini";
   $("#step").textContent = over ? `Terminé : ${job.total} planche${job.total > 1 ? "s" : ""}`
+    : job.resume ? `Limite de ton abonnement atteinte, reprise vers ${new Date(job.resume * 1000).toLocaleTimeString("fr", { timeStyle: "short" })}`
     : job.total ? `${job.step} : ${job.done} / ${job.total}` : `${job.step}…`;
   const progress = $("progress");
   progress.hidden = over || job.state === "erreur";

@@ -1,11 +1,19 @@
 """Vérifications sans GPU, sans réseau et sans clé : .venv/bin/python test_manga.py"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+
 import numpy as np
 from PIL import Image, ImageDraw
 
 import inpaint
 import ocr
 import pages
+import pipeline
 import scraper
+import translate
 import typeset
 from detect import Region, bounds, reading_order
 
@@ -152,6 +160,36 @@ def test_next_chapter_is_not_swallowed():
     assert not scraper.left_chapter("https://x.fr/s/chapitre-12", "https://x.fr/s/chapitre-12/2#haut")
     assert not scraper.left_chapter("https://x.fr/s/12/1", "https://x.fr/s/12/2")
     assert scraper.left_chapter("https://x.fr/s/chapitre-12", "https://x.fr/s/chapitre-13")
+
+
+FAKE_CLAUDE = """
+import json, sys
+image, text = json.loads(sys.stdin.readline())["message"]["content"]
+say = lambda **event: print(json.dumps(event), flush=True)
+say(type="system", subtype="api_retry", usage_limit={"resets_at": 1234})
+if "non" in text["text"]:
+    say(type="result", is_error=True, api_error_status=429, result="You've hit your weekly limit")
+else:
+    say(type="result", structured_output={"lines": [{"id": 1, "scene": "A → B", "kind": "cri", "fr": "Arrête !"}]})
+"""
+
+
+def test_without_key_the_subscription_translates():
+    img, pauses = np.zeros((60, 60, 3), np.uint8), []
+    with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, PATH=folder):
+        assert not translate.connected()  # Claude Code absent
+        Path(folder, "claude").write_text(f"#!{sys.executable}{FAKE_CLAUDE}")
+        Path(folder, "claude").chmod(0o755)
+        translator = translate.Translator("", pauses.append)
+        region = Region((5, 5, 40, 40), None, False, text="やめろ")
+        translator(img, [region])
+        assert (region.kind, region.fr, pauses) == ("cri", "Arrête !", [1234, 0])
+        try:
+            translator(img, [Region((5, 5, 40, 40), None, False, text="non")])
+        except translate.AccountError as error:
+            assert pipeline.hopeless(error) and "weekly limit" in pipeline.explain(error)
+        else:
+            raise AssertionError("limite de la semaine ignorée")
 
 
 if __name__ == "__main__":

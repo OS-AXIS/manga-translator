@@ -1,6 +1,10 @@
 """Traduction : Claude voit la planche entière et ses textes numérotés, et rend un JSON strict."""
 import base64
 import io
+import json
+import os
+import subprocess
+import tempfile
 from math import ceil
 from typing import Literal
 
@@ -12,6 +16,8 @@ from typeset import font
 
 MODEL = "claude-sonnet-4-6"
 MEMORY = 200  # répliques déjà traduites rappelées à chaque planche
+# Claude Code attend lui-même la fin de la limite de 5 heures ; si elle est plus loin (celle de la semaine), il renonce
+PATIENCE = {"CLAUDE_CODE_RETRY_WATCHDOG": "1", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS": str(5 * 3600 * 1000)}
 
 SYSTEM = """Tu es traducteur et adaptateur de mangas, manhwas et manhuas pour un grand éditeur français.
 
@@ -39,6 +45,10 @@ class TranslationError(Exception):
     """Message destiné à l'utilisateur."""
 
 
+class AccountError(TranslationError):
+    """Abonnement déconnecté ou épuisé : les planches suivantes échoueraient de la même façon."""
+
+
 class Line(BaseModel):
     id: int
     scene: str  # demandé avant `fr` : Claude regarde qui parle avant de traduire
@@ -50,11 +60,23 @@ class Page(BaseModel):
     lines: list[Line]
 
 
-class Translator:
-    """Un par chapitre : il se souvient des répliques d'une planche à l'autre."""
+def connected():
+    """Claude Code est-il installé sur ce serveur et connecté à un compte ?"""
+    try:
+        return subprocess.run(["claude", "auth", "status"], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
-    def __init__(self, key):
-        self.client = anthropic.Anthropic(api_key=key, max_retries=5)
+
+class Translator:
+    """Un par chapitre : il se souvient des répliques d'une planche à l'autre.
+
+    Sans clé, il passe par l'abonnement auquel Claude Code est connecté. `pause` reçoit alors l'heure à laquelle
+    une limite atteinte sera levée, puis 0."""
+
+    def __init__(self, key, pause):
+        self.client = anthropic.Anthropic(api_key=key, max_retries=5) if key else None
+        self.pause = pause
         self.memory = []
 
     def __call__(self, img, regions):
@@ -73,6 +95,8 @@ class Translator:
                 self.memory.append(f"[{line.scene}] {r.fr}")
 
     def ask(self, content):
+        if not self.client:
+            return self.ask_claude_code(content)
         for _ in range(2):  # une réponse tronquée ou hors schéma ne se reproduit presque jamais
             try:
                 response = self.client.messages.parse(
@@ -85,6 +109,34 @@ class Translator:
             if response.stop_reason == "end_turn":
                 return response.parsed_output.lines
         raise TranslationError("Claude n'a pas rendu de traduction exploitable pour cette planche.")
+
+    def ask_claude_code(self, content):
+        """La même demande par Claude Code, sans outil ni réglage personnel, et sans trace sur le disque."""
+        command = ["claude", "-p", "--model", MODEL, "--system-prompt", SYSTEM, "--tools", "", "--safe-mode",
+                   "--json-schema", json.dumps(Page.model_json_schema()), "--no-session-persistence",
+                   "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        result = {}
+        with tempfile.TemporaryFile("w+") as question:
+            json.dump({"type": "user", "message": {"role": "user", "content": content}}, question)
+            question.seek(0)
+            with subprocess.Popen(command, stdin=question, stdout=subprocess.PIPE, encoding="utf-8",
+                                  env=os.environ | PATIENCE) as claude:
+                for line in claude.stdout:
+                    event = json.loads(line)
+                    self.pause(event.get("usage_limit", {}).get("resets_at", 0))
+                    if event["type"] == "result":
+                        result = event
+        if answer := result.get("structured_output"):
+            return Page.model_validate(answer).lines
+        said = result.get("result") or "rien d'exploitable"
+        match 401 if "/login" in said else result.get("api_error_status"):
+            case 401:
+                raise AccountError("Claude Code n'est plus connecté : tape « claude auth login » dans le terminal du serveur.")
+            case 429:
+                raise AccountError(f"Limite de ton abonnement Claude atteinte : {said}")
+            case 402 | 403 | 404:
+                raise AccountError(f"Claude Code a répondu : {said}")
+        raise TranslationError(f"Claude Code a répondu : {said}")
 
 
 def annotate(img, regions):

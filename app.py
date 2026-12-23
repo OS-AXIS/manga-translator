@@ -21,9 +21,11 @@ from fastapi.staticfiles import StaticFiles
 
 import pages
 import pipeline
+from translate import connected
 
 PORT = 8000
 TOKEN = secrets.token_urlsafe(16)
+os.environ.pop("ANTHROPIC_API_KEY", None)  # Claude Code la facturerait au lieu d'utiliser l'abonnement
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.mount("/fonts", StaticFiles(directory=ROOT / "fonts"))
@@ -52,9 +54,10 @@ def home():
 def create(key: Annotated[str, Form()] = "", url: Annotated[str, Form()] = "",
            layout: Annotated[Literal["auto", "manga", "webtoon"], Form()] = "auto",
            files: Annotated[list[UploadFile], File()] = []):
-    key = key.strip() or os.environ.get("ANTHROPIC_API_KEY", "")
-    if not key:
-        raise HTTPException(400, "Il manque la clé API Anthropic.")
+    key = key.strip()
+    if not key and not connected():
+        raise HTTPException(400, "Colle une clé API, ou connecte ton abonnement en tapant « claude auth login » "
+                                 "dans le terminal du serveur.")
     # un dossier entier peut contenir autre chose que des planches
     uploads = [(f.filename, f.file.read()) for f in files if (f.content_type or "").startswith("image/")]
     if not uploads and not url.strip():
@@ -73,7 +76,7 @@ def find(id):
 @app.get("/jobs/{id}")
 def status(id: str):
     job = find(id)
-    return {k: getattr(job, k) for k in ("state", "step", "done", "total", "webtoon", "rtl", "pages", "error")}
+    return {k: getattr(job, k) for k in ("state", "step", "done", "total", "webtoon", "rtl", "pages", "error", "resume")}
 
 
 @app.get("/jobs/{id}/{n}.jpg")
@@ -124,3 +127,4 @@ if __name__ == "__main__":
     # affichée en dernier : le chargement des modèles la noierait sous des avertissements sans objet
     pipeline.start(lambda: print(f"\n  Ouvre cette adresse sur le Chromebook :\n\n    {address()}\n", flush=True))
     uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning", **certificate())
+    os._exit(0)  # sinon Ctrl+C attendrait les planches en cours, jusqu'à 5 heures si une limite est atteinte

@@ -20,7 +20,7 @@ from detect import Detector, reading_order
 from inpaint import Eraser
 from ocr import Reader
 from scraper import ScrapeError, scrape
-from translate import TranslationError, Translator
+from translate import AccountError, TranslationError, Translator
 
 DATA = Path(__file__).parent / "data"
 AHEAD = 3  # planches lues d'avance pendant que Claude traduit
@@ -44,6 +44,7 @@ class Job:
     webtoon: bool = False
     rtl: bool = True  # sens de lecture
     pages: list = field(default_factory=list)  # {w, h, ready, error}
+    resume: int = 0  # heure Unix à laquelle la limite de l'abonnement sera levée, 0 s'il n'y a rien à attendre
     error: str = ""
 
     def file(self, n):
@@ -79,7 +80,11 @@ def run(job):
     (DATA / job.id).mkdir(parents=True)
     job.pages = [{"w": i.width, "h": i.height, "ready": False, "error": ""} for i in images]
     job.report("Traduction des planches", 0, len(images))
-    translate = Translator(job.key)
+
+    def pause(until):
+        job.resume = until
+
+    translate = Translator(job.key, pause)
 
     def save(n, img, error=""):
         Image.fromarray(img).save(job.file(n), quality=95, subsampling=0)
@@ -125,7 +130,7 @@ def run(job):
 
 def hopeless(error):
     """Clé refusée, crédit épuisé ou modèle retiré : toutes les planches suivantes échoueraient de la même façon."""
-    return isinstance(error, anthropic.APIStatusError) and (
+    return isinstance(error, AccountError) or isinstance(error, anthropic.APIStatusError) and (
         error.status_code in (401, 402, 403, 404) or "credit balance" in str(error))
 
 
