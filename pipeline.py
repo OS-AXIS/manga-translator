@@ -3,8 +3,8 @@ import logging
 import queue
 import secrets
 import threading
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -23,7 +23,7 @@ from scraper import ScrapeError, scrape
 from translate import AccountError, TranslationError, Translator
 
 DATA = Path(__file__).parent / "data"
-AHEAD = 3  # planches lues d'avance pendant que Claude traduit
+TOGETHER = 8  # planches traduites en même temps
 
 log = logging.getLogger("manga")
 jobs = {}  # shortcut: chapitres oubliés au redémarrage (leurs images restent dans data/), une base si on veut un historique
@@ -79,25 +79,45 @@ def run(job):
         job.rtl = False
     (DATA / job.id).mkdir(parents=True)
     job.pages = [{"w": i.width, "h": i.height, "ready": False, "error": ""} for i in images]
-    job.report("Traduction des planches", 0, len(images))
+    start = time.monotonic()
+    job.report("Lecture des textes", 0, len(images))
+    found, failed = [], {}
+    for n, image in enumerate(images):
+        regions, panels = [], []
+        try:
+            regions, panels = detector(np.asarray(image))
+            reader(np.asarray(image), regions)
+        except Exception as error:
+            failed[n], regions, panels = error, [], []
+        found.append((regions, panels))
+        job.done += 1
+    if any("가" <= c <= "힣" for regions, _ in found for r in regions for c in r.text):
+        job.rtl = False  # le coréen se lit de gauche à droite, même en pages
+    chapter = [[regions[i] for i in reading_order([r.box for r in regions], panels, job.rtl)] for regions, panels in found]
+    read = time.monotonic()
 
     def pause(until):
         job.resume = until
 
-    translate = Translator(job.key, pause)
+    job.report("Préparation de la fiche du chapitre", 0, 0)
+    translate = Translator(job.key, pause, chapter)
+    try:
+        translate.study(images)
+    except Exception as error:
+        if hopeless(error):
+            raise
+        log.exception("Chapitre traduit sans fiche")
+    studied = time.monotonic()
 
     def save(n, img, error=""):
         Image.fromarray(img).save(job.file(n), quality=95, subsampling=0)
         job.pages[n].update(ready=True, error=error)
         job.done += 1
 
-    def give_up(n, img, error):
-        """Une planche en échec reste en version originale et n'arrête pas le chapitre."""
-        log.exception("Planche %d", n + 1, exc_info=error)
-        save(n, img, explain(error))
-
     def finish(n, img, regions, translated):
         try:
+            if n in failed:
+                raise failed[n]
             translated.result()
             regions = [r for r in regions if r.fr]
             for r in regions:
@@ -106,26 +126,23 @@ def run(job):
         except Exception as error:
             if hopeless(error):
                 raise
-            give_up(n, img, error)
+            log.exception("Planche %d", n + 1)
+            save(n, img, explain(error))  # elle reste en version originale et n'arrête pas le chapitre
 
-    with ThreadPoolExecutor(1) as claude:  # un seul fil : chaque planche profite des répliques de la précédente
-        started = deque()
+    job.report("Traduction des planches", 0, len(images))
+    waited = 0
+    claude = ThreadPoolExecutor(TOGETHER)
+    try:
+        calls = [claude.submit(translate, n, image, chapter[n]) for n, image in enumerate(images)]
         for n, image in enumerate(images):
-            img = np.asarray(image)
-            try:
-                regions, panels = detector(img)
-                reader(img, regions)
-            except Exception as error:
-                give_up(n, img, error)
-                continue
-            if any("가" <= c <= "힣" for r in regions for c in r.text):
-                job.rtl = False  # le coréen se lit de gauche à droite, même en pages
-            regions = [regions[i] for i in reading_order([r.box for r in regions], panels, job.rtl)]
-            started.append((n, img, regions, claude.submit(translate, img, regions)))
-            if len(started) > AHEAD:
-                finish(*started.popleft())
-        while started:
-            finish(*started.popleft())
+            before = time.monotonic()
+            wait([calls[n]])
+            waited += time.monotonic() - before
+            finish(n, np.asarray(image), chapter[n], calls[n])
+    finally:
+        claude.shutdown(cancel_futures=True)  # chapitre interrompu : les planches restantes ne partent pas chez Claude
+    log.info("Durées : lecture %d s, fiche %d s, attente de Claude %d s, dessin %d s", read - start, studied - read,
+             waited, time.monotonic() - studied - waited)
 
 
 def hopeless(error):

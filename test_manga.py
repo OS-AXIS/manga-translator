@@ -1,7 +1,14 @@
 """Vérifications sans GPU, sans réseau et sans clé : .venv/bin/python test_manga.py"""
+import io
+import itertools
 import os
+import re
+import shutil
 import sys
 import tempfile
+import threading
+import time
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -162,6 +169,65 @@ def test_next_chapter_is_not_swallowed():
     assert scraper.left_chapter("https://x.fr/s/chapitre-12", "https://x.fr/s/chapitre-13")
 
 
+def run_chapter(count, ask):
+    """Passe `count` planches dans toute la chaîne ; `ask` répond à la place de Claude, et la troisième est illisible."""
+    img, _, r = bubble()
+    png, numbers = io.BytesIO(), itertools.count()
+    Image.fromarray(img).save(png, "PNG")
+
+    def reader(img, regions):
+        if (n := next(numbers)) == 2:
+            raise ValueError("illisible")
+        regions[0].text = f"texte {n}"
+
+    models = lambda img: ([replace(r, fr="")], []), reader, lambda img, regions: img
+    job = pipeline.Job("clé", "", [(f"{n}.png", png.getvalue()) for n in range(count)], "manga")
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(pipeline, "DATA", Path(folder)), \
+            mock.patch.object(pipeline, "models", lambda: models), mock.patch.object(translate.Translator, "ask", ask):
+        pipeline.run(job)
+    return job
+
+
+def test_chapter_is_studied_then_eight_pages_go_together():
+    together, asked = threading.Barrier(8), {}
+
+    def ask(self, system, content, shape):
+        text = content[-1]["text"]
+        if shape is translate.Sheet:
+            assert len(content) == 3 and "Planche 10\ntexte 9" in text  # dix vignettes en deux images, et tous les textes
+            return shape(fiche="Hana tutoie Ren")
+        n = int(re.match(r"Planche (\d+)", text)[1]) - 1
+        asked[n] = text
+        assert "Hana tutoie Ren" in system
+        if len(asked) <= 8:
+            together.wait(5)  # échoue si moins de huit planches partent ensemble
+        if n == 9:
+            raise translate.TranslationError("refus")
+        return shape(lines=[translate.Line(id=1, scene="Hana → Ren", kind="cri", fr="Réplique")])
+
+    job = run_chapter(10, ask)
+    assert [p["error"] for p in job.pages] == ["", "", "ValueError : illisible", *[""] * 6, "refus"]
+    assert all(p["ready"] for p in job.pages) and job.done == 10
+    assert "<planches_precedentes>\ntexte 3\ntexte 4\ntexte 5\n<" in asked[6] and "<planche_suivante>\ntexte 7\n<" in asked[6]
+    assert "[Hana → Ren] Réplique" in asked[9]
+
+
+def test_account_error_stops_the_chapter():
+    asked = []
+
+    def ask(self, system, content, shape):
+        asked.append(shape)
+        time.sleep(0.05)
+        raise translate.TranslationError("sans fiche") if shape is translate.Sheet else translate.AccountError("limite")
+
+    try:
+        run_chapter(60, ask)
+    except translate.AccountError:
+        assert asked[0] is translate.Sheet and 1 < len(asked) < 30  # les planches restantes ne sont pas envoyées
+    else:
+        raise AssertionError("chapitre poursuivi sans compte")
+
+
 FAKE_CLAUDE = """
 import json, sys
 image, text = json.loads(sys.stdin.readline())["message"]["content"]
@@ -175,17 +241,21 @@ else:
 
 
 def test_without_key_the_subscription_translates():
-    img, pauses = np.zeros((60, 60, 3), np.uint8), []
+    img, pauses, setpriv = Image.new("RGB", (60, 60)), [], shutil.which("setpriv")
     with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, PATH=folder):
         assert not translate.connected()  # Claude Code absent
         Path(folder, "claude").write_text(f"#!{sys.executable}{FAKE_CLAUDE}")
         Path(folder, "claude").chmod(0o755)
-        translator = translate.Translator("", pauses.append)
-        region = Region((5, 5, 40, 40), None, False, text="やめろ")
-        translator(img, [region])
-        assert (region.kind, region.fr, pauses) == ("cri", "Arrête !", [1234, 0])
+        Path(folder, "setpriv").symlink_to(setpriv)
+        good, bad = (Region((5, 5, 40, 40), None, False, text=text) for text in ("やめろ", "non"))
+        translator = translate.Translator("", pauses.append, [[good], [], [], [], [bad]])
+        translator(0, img, [good])
+        assert (good.kind, good.fr, pauses[0], pauses[-1]) == ("cri", "Arrête !", 1234, 0)
+        translator.waiting["autre appel"] = 99
+        translator.wait(0)
+        assert pauses[-1] == 99  # l'heure de reprise reste affichée tant qu'un appel attend
         try:
-            translator(img, [Region((5, 5, 40, 40), None, False, text="non")])
+            translator(4, img, [bad])
         except translate.AccountError as error:
             assert pipeline.hopeless(error) and "weekly limit" in pipeline.explain(error)
         else:

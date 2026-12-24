@@ -47,7 +47,9 @@ Colle-la dans l'interface. L'usage est facturé sur platform.claude.com.
 
 ## Au quotidien
 
-Lance `python app.py` dans `tmux` pour qu'il survive à la fermeture du terminal. Pour mettre à jour : `git pull`, puis `bash install.sh`.
+Lance `python app.py` dans `tmux` pour qu'il survive à la fermeture du terminal. Pour mettre à jour : `git pull`, puis `bash install.sh`. Attends la fin du chapitre en cours avant d'arrêter le serveur, sinon il est perdu.
+
+À la fin de chaque chapitre, le terminal affiche la durée de chaque étape.
 
 Si le téléchargement des modèles est ralenti par Hugging Face, crée un jeton gratuit sur leur site et relance l'installation avec `HF_TOKEN=… bash install.sh`.
 
@@ -58,7 +60,9 @@ Si le téléchargement des modèles est ralenti par Hugging Face, crée un jeton
 | Bulles, textes, onomatopées, cases | `mayocream/koharu-layout-highres` (RF-DETR Seg, 1920 px) | Apache-2.0 |
 | OCR japonais, coréen, chinois, anglais | `PaddlePaddle/PaddleOCR-VL-1.8` | Apache-2.0 |
 | Effacement sur dessin | `black-forest-labs/FLUX.2-klein-4B` | Apache-2.0 |
-| Traduction | `claude-sonnet-4-6`, constante `MODEL` de `translate.py` | API Anthropic ou Claude Code |
+| Traduction | `claude-sonnet-5-6`, constante `MODEL` de `translate.py` | API Anthropic ou Claude Code |
+
+Claude lit d'abord tout le chapitre et en tire une fiche (personnages, tutoiement, termes qui reviennent), puis traduit huit planches en même temps en la suivant. C'est ce qui rend l'application rapide : la première planche se fait attendre quelques minutes, les autres suivent vite.
 
 Les bulles et fonds unis sont repeints de leur couleur exacte, sans modèle. `models/consigne.safetensors` contient la consigne d'effacement déjà encodée : l'encodeur de texte de FLUX (8 Go) n'a pas à être téléchargé.
 
@@ -68,6 +72,7 @@ Un fichier par ton dans `fonts/` : `dialogue`, `cri`, `chuchotement`, `pensee`, 
 
 ## Limites
 
+- Huit planches étant traduites en même temps, une même expression peut parfois être rendue différemment d'une planche à l'autre.
 - Les sites protégés par un CAPTCHA, un contrôle anti-robot, une connexion ou un paiement ne sont pas forcés : enregistre les images et dépose-les.
 - N'aspire que des chapitres que tu as le droit de copier.
 - Un seul style par bulle : un mot rouge isolé dans une phrase noire n'est pas repris. Le texte courbé ou en perspective est écrit droit, dans le même axe.
